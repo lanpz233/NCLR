@@ -1,3 +1,15 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 8ba479c..641f53f 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -40,6 +40,7 @@ members = [
+     "crates/horizon-mod-render",
+     "docs/modding/examples",
+     "crates/horizon-dualsense",
++    "crates/horizon-gamepad-ios",
+     "crates/horizon-narrator",
+     "crates/horizon-threads",
+     "crates/horizon-hdr",
 diff --git a/crates/horizon-client-lib/Cargo.toml b/crates/horizon-client-lib/Cargo.toml
 index 3136fdb..6eab359 100644
 --- a/crates/horizon-client-lib/Cargo.toml
@@ -23,7 +35,7 @@ index 3136fdb..6eab359 100644
  # The server thread's CPU time per tick (`HORIZON_SPIKES`, spans.rs).
  rustix = { version = "1", default-features = false, features = ["std", "time", "process", "fs"] }
 diff --git a/crates/horizon-client/Cargo.toml b/crates/horizon-client/Cargo.toml
-index 8b097d7..bf456e6 100644
+index 8b097d7..97f614d 100644
 --- a/crates/horizon-client/Cargo.toml
 +++ b/crates/horizon-client/Cargo.toml
 @@ -89,11 +89,6 @@ horizon-telemetry = { path = "../horizon-telemetry", default-features = false }
@@ -38,7 +50,7 @@ index 8b097d7..bf456e6 100644
  # HTTPS to the Minecraft services (online-mode session join).
  ureq = { version = "2", default-features = false, features = ["tls"] }
  unicode-bidi = "0.3.18"
-@@ -103,6 +98,21 @@ fs4 = { version = "1.1.0", default-features = false, features = ["sync"] }
+@@ -103,6 +98,23 @@ fs4 = { version = "1.1.0", default-features = false, features = ["sync"] }
  cap-std = "3"
  cap-fs-ext = "3"
  
@@ -52,20 +64,22 @@ index 8b097d7..bf456e6 100644
 +
 +[target.'cfg(target_os = "ios")'.dependencies]
 +# Controllers on iOS: the GameController framework (game/interface/pad/hardware_ios.rs);
-+# the `controllers` feature. All already in the tree through winit.
++# the `controllers` feature. The framework's unsafe bindings live in their own
++# crate (horizon-gamepad-ios): this crate forbids unsafe code. All already in
++# the tree through winit.
 +objc2 = "0.6"
 +objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString"] }
-+objc2-game-controller = { version = "0.3", default-features = false, features = ["std", "GCController", "GCDevice", "GCExtendedGamepad", "GCControllerButtonInput", "GCControllerAxisInput", "GCControllerDirectionPad"] }
++horizon-gamepad-ios = { path = "../horizon-gamepad-ios" }
 +
  [target.'cfg(unix)'.dependencies]
  # The server thread's CPU time per tick (`HORIZON_SPIKES`, spans.rs).
  rustix = { version = "1", default-features = false, features = ["std", "time", "process", "fs"] }
 diff --git a/crates/horizon-client/src/game/interface/pad/hardware_ios.rs b/crates/horizon-client/src/game/interface/pad/hardware_ios.rs
 new file mode 100644
-index 0000000..feb51d4
+index 0000000..392b33c
 --- /dev/null
 +++ b/crates/horizon-client/src/game/interface/pad/hardware_ios.rs
-@@ -0,0 +1,487 @@
+@@ -0,0 +1,461 @@
 +//! The real controllers on iOS (the `controllers` feature): pads read through
 +//! the GameController framework — the one source of controller input iOS
 +//! offers apps — polled once per loop iteration like the gilrs backend and
@@ -81,7 +95,7 @@ index 0000000..feb51d4
 +use super::{super::Game, Connection, PadEvent, Pads};
 +use horizon_client::controller_ui::Device;
 +use horizon_client::gamepad::{self, Button, GlyphStyle, PadState, Rumble};
-+use objc2_game_controller::{GCController, GCDevice, GCExtendedGamepad};
++use horizon_gamepad_ios::{GamepadReading, poll_gamepads};
 +use serde_json::{Value, json};
 +
 +/// How far a stick or trigger has to go for its pad to become the active one.
@@ -123,70 +137,44 @@ index 0000000..feb51d4
 +/// (`Button::South` is the bottom face button: Xbox A, PlayStation ✕).
 +/// The trigger buttons stay out of the bit set, as in the gilrs backend:
 +/// `Edges` derives them from the analog values with the player's threshold.
-+fn state_of(gamepad: &GCExtendedGamepad) -> PadState {
++fn state_of(reading: &GamepadReading) -> PadState {
 +    let mut state = PadState::default();
-+    // SAFETY: the gamepad object is alive for the call, and every getter is a
-+    // plain value read on it.
-+    unsafe {
-+        state.set(Button::South, gamepad.buttonA().isPressed());
-+        state.set(Button::East, gamepad.buttonB().isPressed());
-+        state.set(Button::West, gamepad.buttonX().isPressed());
-+        state.set(Button::North, gamepad.buttonY().isPressed());
-+        state.set(Button::LeftBumper, gamepad.leftShoulder().isPressed());
-+        state.set(Button::RightBumper, gamepad.rightShoulder().isPressed());
-+        state.set(Button::Start, gamepad.buttonMenu().isPressed());
-+        if let Some(options) = gamepad.buttonOptions() {
-+            state.set(Button::Select, options.isPressed());
-+        }
-+        if let Some(stick) = gamepad.leftThumbstickButton() {
-+            state.set(Button::LeftStick, stick.isPressed());
-+        }
-+        if let Some(stick) = gamepad.rightThumbstickButton() {
-+            state.set(Button::RightStick, stick.isPressed());
-+        }
-+        let dpad = gamepad.dpad();
-+        state.set(Button::DPadUp, dpad.up().isPressed());
-+        state.set(Button::DPadDown, dpad.down().isPressed());
-+        state.set(Button::DPadLeft, dpad.left().isPressed());
-+        state.set(Button::DPadRight, dpad.right().isPressed());
-+        let left = gamepad.leftThumbstick();
-+        state.left = [left.xAxis().value(), left.yAxis().value()];
-+        let right = gamepad.rightThumbstick();
-+        state.right = [right.xAxis().value(), right.yAxis().value()];
-+        state.triggers = [gamepad.leftTrigger().value(), gamepad.rightTrigger().value()];
-+    }
++    state.set(Button::South, reading.south);
++    state.set(Button::East, reading.east);
++    state.set(Button::West, reading.west);
++    state.set(Button::North, reading.north);
++    state.set(Button::LeftBumper, reading.left_bumper);
++    state.set(Button::RightBumper, reading.right_bumper);
++    state.set(Button::Start, reading.start);
++    state.set(Button::Select, reading.select);
++    state.set(Button::LeftStick, reading.left_stick_button);
++    state.set(Button::RightStick, reading.right_stick_button);
++    state.set(Button::DPadUp, reading.dpad_up);
++    state.set(Button::DPadDown, reading.dpad_down);
++    state.set(Button::DPadLeft, reading.dpad_left);
++    state.set(Button::DPadRight, reading.dpad_right);
++    state.left = reading.left_stick;
++    state.right = reading.right_stick;
++    state.triggers = reading.triggers;
 +    state
 +}
 +
 +/// Every extended-gamepad controller the framework sees now. Pads with only
 +/// a micro gamepad (the Siri Remote's) are skipped: they have no sticks.
 +fn poll() -> Vec<Snapshot> {
-+    let mut snapshots = Vec::new();
-+    // SAFETY: `controllers` returns the framework's current list; each
-+    // controller is retained by the array while it is read.
-+    unsafe {
-+        let controllers = GCController::controllers();
-+        for controller in controllers.iter() {
-+            let Some(gamepad) = controller.extendedGamepad() else {
-+                continue;
-+            };
-+            let key = &*controller as *const GCController as usize;
-+            let category = controller.productCategory().to_string();
-+            let name = controller
-+                .vendorName()
-+                .map(|name| name.to_string())
-+                .filter(|name| !name.is_empty())
-+                .unwrap_or_else(|| category.clone());
-+            snapshots.push(Snapshot {
-+                key,
-+                name,
-+                style: style_of(&category),
-+                category,
-+                state: state_of(&gamepad),
-+            });
-+        }
-+    }
-+    snapshots
++    poll_gamepads()
++        .into_iter()
++        .map(|reading| {
++            let style = style_of(&reading.category);
++            Snapshot {
++                key: reading.key,
++                name: reading.name,
++                style,
++                category: reading.category,
++                state: state_of(&reading),
++            }
++        })
++        .collect()
 +}
 +
 +/// Whether the pad is being touched: a button down, or a stick or trigger
@@ -569,3 +557,139 @@ index 9289a31..3d305ec 100644
  mod hardware;
  #[cfg(test)]
  mod parity_tests;
+diff --git a/crates/horizon-gamepad-ios/Cargo.toml b/crates/horizon-gamepad-ios/Cargo.toml
+new file mode 100644
+index 0000000..a2502cc
+--- /dev/null
++++ b/crates/horizon-gamepad-ios/Cargo.toml
+@@ -0,0 +1,18 @@
++[package]
++name = "horizon-gamepad-ios"
++version = "0.1.0"
++edition.workspace = true
++license.workspace = true
++rust-version.workspace = true
++description = "The GameController framework on iOS: the extended gamepad polled as plain readings, so the game crate (which forbids unsafe code) never touches the framework's unsafe bindings itself"
++
++[dependencies]
++objc2 = "0.6"
++objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString"] }
++# The extended profile and its inputs. GCPhysicalInputProfile is needed for
++# the GCExtendedGamepad class and its `extendedGamepad` accessor: both are
++# gated on the two features together.
++objc2-game-controller = { version = "0.3", default-features = false, features = ["std", "GCController", "GCDevice", "GCExtendedGamepad", "GCPhysicalInputProfile", "GCControllerElement", "GCControllerButtonInput", "GCControllerAxisInput", "GCControllerDirectionPad"] }
++
++[lints]
++workspace = true
+diff --git a/crates/horizon-gamepad-ios/src/lib.rs b/crates/horizon-gamepad-ios/src/lib.rs
+new file mode 100644
+index 0000000..872e2bb
+--- /dev/null
++++ b/crates/horizon-gamepad-ios/src/lib.rs
+@@ -0,0 +1,106 @@
++//! Polling the GameController framework on iOS.
++//!
++//! The game crate forbids unsafe code (`#![forbid(unsafe_code)]`), and every
++//! GameController getter in objc2 is an `unsafe fn`, so the framework calls
++//! live here, in their own crate, behind a safe API that returns plain data:
++//! no framework type escapes this module, and no caller needs `unsafe`.
++//!
++//! The reading is one poll of the framework's current controllers, in the
++//! positional layout the game speaks (`south` is the bottom face button:
++//! Xbox A, PlayStation ✕). The trigger buttons stay out of the booleans: the
++//! game derives them from the analog values with the player's threshold, as
++//! the desktop backend does.
++
++use objc2_game_controller::{GCController, GCDevice};
++
++/// One controller's input now, as plain data.
++#[derive(Clone, Debug, Default)]
++pub struct GamepadReading {
++    /// The `GCController` object's address: stable while it stays connected,
++    /// so it tells one pad from another across polls.
++    pub key: usize,
++    /// The vendor name, or the product category when there is none.
++    pub name: String,
++    /// The framework's product category ("Xbox One", "DualSense …"), which
++    /// names the model: it picks the glyph family and the splitscreen uuid.
++    pub category: String,
++    pub south: bool,
++    pub east: bool,
++    pub west: bool,
++    pub north: bool,
++    pub left_bumper: bool,
++    pub right_bumper: bool,
++    pub start: bool,
++    pub select: bool,
++    pub left_stick_button: bool,
++    pub right_stick_button: bool,
++    pub dpad_up: bool,
++    pub dpad_down: bool,
++    pub dpad_left: bool,
++    pub dpad_right: bool,
++    /// The sticks' lean, x right and y up, each -1 to 1.
++    pub left_stick: [f32; 2],
++    pub right_stick: [f32; 2],
++    /// The triggers' pull, left then right, each 0 to 1.
++    pub triggers: [f32; 2],
++}
++
++/// Every extended-gamepad controller the framework sees now. Pads with only
++/// a micro gamepad (the Siri Remote's) are skipped: they have no sticks.
++pub fn poll_gamepads() -> Vec<GamepadReading> {
++    let mut readings = Vec::new();
++    // SAFETY: `controllers` returns the framework's current list; each
++    // controller is retained by the array while it is read, and every getter
++    // below is a plain value read on a live object.
++    unsafe {
++        let controllers = GCController::controllers();
++        for index in 0..controllers.count() {
++            let controller = controllers.objectAtIndex(index);
++            let Some(gamepad) = controller.extendedGamepad() else {
++                continue;
++            };
++            let key = &*controller as *const GCController as usize;
++            let category = controller.productCategory().to_string();
++            let name = controller
++                .vendorName()
++                .map(|name| name.to_string())
++                .filter(|name| !name.is_empty())
++                .unwrap_or_else(|| category.clone());
++            let dpad = gamepad.dpad();
++            let left = gamepad.leftThumbstick();
++            let right = gamepad.rightThumbstick();
++            readings.push(GamepadReading {
++                key,
++                name,
++                category,
++                south: gamepad.buttonA().isPressed(),
++                east: gamepad.buttonB().isPressed(),
++                west: gamepad.buttonX().isPressed(),
++                north: gamepad.buttonY().isPressed(),
++                left_bumper: gamepad.leftShoulder().isPressed(),
++                right_bumper: gamepad.rightShoulder().isPressed(),
++                start: gamepad.buttonMenu().isPressed(),
++                select: gamepad
++                    .buttonOptions()
++                    .is_some_and(|options| options.isPressed()),
++                left_stick_button: gamepad
++                    .leftThumbstickButton()
++                    .is_some_and(|stick| stick.isPressed()),
++                right_stick_button: gamepad
++                    .rightThumbstickButton()
++                    .is_some_and(|stick| stick.isPressed()),
++                dpad_up: dpad.up().isPressed(),
++                dpad_down: dpad.down().isPressed(),
++                dpad_left: dpad.left().isPressed(),
++                dpad_right: dpad.right().isPressed(),
++                left_stick: [left.xAxis().value(), left.yAxis().value()],
++                right_stick: [right.xAxis().value(), right.yAxis().value()],
++                triggers: [
++                    gamepad.leftTrigger().value(),
++                    gamepad.rightTrigger().value(),
++                ],
++            });
++        }
++    }
++    readings
++}
