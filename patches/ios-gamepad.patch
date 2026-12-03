@@ -586,10 +586,10 @@ index 0000000..a2502cc
 +workspace = true
 diff --git a/crates/horizon-gamepad-ios/src/lib.rs b/crates/horizon-gamepad-ios/src/lib.rs
 new file mode 100644
-index 0000000..872e2bb
+index 0000000..5ed3faf
 --- /dev/null
 +++ b/crates/horizon-gamepad-ios/src/lib.rs
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,128 @@
 +//! Polling the GameController framework on iOS.
 +//!
 +//! The game crate forbids unsafe code (`#![forbid(unsafe_code)]`), and every
@@ -603,7 +603,29 @@ index 0000000..872e2bb
 +//! game derives them from the analog values with the player's threshold, as
 +//! the desktop backend does.
 +
-+use objc2_game_controller::{GCController, GCDevice};
++use objc2_game_controller::{GCController, GCControllerButtonInput, GCDevice};
++
++/// A trigger's pull, 0 to 1.
++///
++/// The analog value alone does not hold a press: on a held trigger it can
++/// sag back to (or flicker around) zero while the squeeze stays on, and the
++/// game reads that as a click let go at once — a held RT stopped breaking
++/// blocks after the first hit. The desktop backend backstops its value the
++/// same way (its `trigger_value` counts a pressed trigger with no value as
++/// full), so here a trigger the framework itself calls pressed counts as
++/// fully pulled; a lighter pull still reports its analog value, for the
++/// game's own threshold to judge.
++fn trigger_value(trigger: &GCControllerButtonInput) -> f32 {
++    // SAFETY: the trigger belongs to a live gamepad the caller is reading;
++    // both calls are plain value reads on it.
++    unsafe {
++        if trigger.isPressed() {
++            1.0
++        } else {
++            trigger.value()
++        }
++    }
++}
 +
 +/// One controller's input now, as plain data.
 +#[derive(Clone, Debug, Default)]
@@ -688,8 +710,8 @@ index 0000000..872e2bb
 +                left_stick: [left.xAxis().value(), left.yAxis().value()],
 +                right_stick: [right.xAxis().value(), right.yAxis().value()],
 +                triggers: [
-+                    gamepad.leftTrigger().value(),
-+                    gamepad.rightTrigger().value(),
++                    trigger_value(&gamepad.leftTrigger()),
++                    trigger_value(&gamepad.rightTrigger()),
 +                ],
 +            });
 +        }
