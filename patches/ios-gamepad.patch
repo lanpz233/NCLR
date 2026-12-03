@@ -560,6 +560,27 @@ index 9289a31..3d305ec 100644
  mod hardware;
  #[cfg(test)]
  mod parity_tests;
+diff --git a/crates/horizon-client/src/game/interface/pointer_capture.rs b/crates/horizon-client/src/game/interface/pointer_capture.rs
+index d63a372..b6248de 100644
+--- a/crates/horizon-client/src/game/interface/pointer_capture.rs
++++ b/crates/horizon-client/src/game/interface/pointer_capture.rs
+@@ -329,11 +329,14 @@ impl Game<'_> {
+         // A controller/keyboard toggle must not swallow the touch release.
+         // The touch release clears its own latch even while a keyboard or
+         // mouse is attached. Only a physical button that still holds the same
+-        // action keeps it down.
++        // action keeps it down — or a pad holding it: this runs every frame,
++        // and a live pad hold is no stale latch to clear.
+         if held {
+             self.toggles.0[2].set_down(true, false);
+             self.left = self.toggles.is_down(2);
+-        } else if !self.mouse_mapping_held_elsewhere(button, Source::Pad) {
++        } else if !self.input_holds("key.attack")
++            && !self.mouse_mapping_held_elsewhere(button, Source::Pad)
++        {
+             // Releasing is idempotent and must run even when the previous
+             // frame already saw no attack. Otherwise a release that arrives
+             // after a screen transition can leave left stuck down and mine
 diff --git a/crates/horizon-gamepad-ios/Cargo.toml b/crates/horizon-gamepad-ios/Cargo.toml
 new file mode 100644
 index 0000000..a2502cc
