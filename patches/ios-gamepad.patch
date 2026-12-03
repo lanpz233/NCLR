@@ -76,10 +76,10 @@ index 8b097d7..97f614d 100644
  rustix = { version = "1", default-features = false, features = ["std", "time", "process", "fs"] }
 diff --git a/crates/horizon-client/src/game/interface/pad/hardware_ios.rs b/crates/horizon-client/src/game/interface/pad/hardware_ios.rs
 new file mode 100644
-index 0000000..392b33c
+index 0000000..d2f11e1
 --- /dev/null
 +++ b/crates/horizon-client/src/game/interface/pad/hardware_ios.rs
-@@ -0,0 +1,461 @@
+@@ -0,0 +1,464 @@
 +//! The real controllers on iOS (the `controllers` feature): pads read through
 +//! the GameController framework — the one source of controller input iOS
 +//! offers apps — polled once per loop iteration like the gilrs backend and
@@ -165,13 +165,16 @@ index 0000000..392b33c
 +    poll_gamepads()
 +        .into_iter()
 +        .map(|reading| {
++            // Both reads borrow `reading`, so they run before the struct
++            // literal below moves its two strings out of it.
 +            let style = style_of(&reading.category);
++            let state = state_of(&reading);
 +            Snapshot {
 +                key: reading.key,
 +                name: reading.name,
 +                style,
 +                category: reading.category,
-+                state: state_of(&reading),
++                state,
 +            }
 +        })
 +        .collect()
