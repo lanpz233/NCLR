@@ -9,10 +9,7 @@ ICON_DIR="$3"
 ICON_SOURCE="$ROOT/ios/NCLRG.icon"
 PARTIAL="$OUT/NCLRG-partial.plist"
 
-# Fork: accept Xcode 26 as well as 27. GitHub's macos-15 image tops out at
-# Xcode 26.3, and Icon Composer .icon bundles are an Xcode 26 feature, so
-# its actool compiles this source. Upstream's self-hosted runner has 27.
-xcodebuild -version | grep -E '^Xcode 2[67](\.|$)'
+xcodebuild -version | grep -E '^Xcode 27(\.|$)'
 test -f "$ICON_SOURCE/icon.json"
 test -d "$ICON_SOURCE/Assets"
 
