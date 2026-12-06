@@ -1,0 +1,866 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 8ba479c..641f53f 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -40,6 +40,7 @@ members = [
+     "crates/horizon-mod-render",
+     "docs/modding/examples",
+     "crates/horizon-dualsense",
++    "crates/horizon-gamepad-ios",
+     "crates/horizon-narrator",
+     "crates/horizon-threads",
+     "crates/horizon-hdr",
+diff --git a/crates/horizon-client-lib/Cargo.toml b/crates/horizon-client-lib/Cargo.toml
+index 3136fdb..6eab359 100644
+--- a/crates/horizon-client-lib/Cargo.toml
++++ b/crates/horizon-client-lib/Cargo.toml
+@@ -87,14 +87,17 @@ horizon-telemetry = { path = "../horizon-telemetry", default-features = false }
+ horizon-bench = { path = "../horizon-bench" }
+ crc32fast = "1"
+ zip = { version = "9.1.3", default-features = false, features = ["deflate"] }
+-# Controllers (evdev + libudev on Linux, IOKit on macOS, Windows.Gaming.Input); the `controllers` feature.
+-gilrs = { version = "0.11", optional = true }
+ # HTTPS to the Minecraft services (online-mode session join).
+ ureq = { version = "2", default-features = false, features = ["tls"] }
+ unicode-bidi = "0.3.18"
+ # `LevelStorageAccess.estimateDiskSpace`: usable disk space, without unsafe code on Windows.
+ fs4 = { version = "1.1.0", default-features = false, features = ["sync"] }
+ 
++[target.'cfg(not(target_os = "ios"))'.dependencies]
++# Controllers (evdev + libudev on Linux, IOKit on macOS, Windows.Gaming.Input); the `controllers`
++# feature. iOS reads pads through the GameController framework instead, so gilrs is not built there.
++gilrs = { version = "0.11", optional = true }
++
+ [target.'cfg(unix)'.dependencies]
+ # The server thread's CPU time per tick (`HORIZON_SPIKES`, spans.rs).
+ rustix = { version = "1", default-features = false, features = ["std", "time", "process", "fs"] }
+diff --git a/crates/horizon-client/Cargo.toml b/crates/horizon-client/Cargo.toml
+index 8b097d7..97f614d 100644
+--- a/crates/horizon-client/Cargo.toml
++++ b/crates/horizon-client/Cargo.toml
+@@ -89,11 +89,6 @@ horizon-telemetry = { path = "../horizon-telemetry", default-features = false }
+ horizon-bench = { path = "../horizon-bench" }
+ crc32fast = "1"
+ zip = { version = "9.1.3", default-features = false, features = ["deflate"] }
+-# Controllers (evdev + libudev on Linux, IOKit on macOS, Windows.Gaming.Input); the `controllers` feature.
+-gilrs = { version = "0.11", optional = true }
+-# The DualSense's rumble, adaptive triggers and lights, and an Xbox One pad's impulse triggers,
+-# over HID (gilrs only reads them).
+-horizon-dualsense = { path = "../horizon-dualsense", optional = true }
+ # HTTPS to the Minecraft services (online-mode session join).
+ ureq = { version = "2", default-features = false, features = ["tls"] }
+ unicode-bidi = "0.3.18"
+@@ -103,6 +98,23 @@ fs4 = { version = "1.1.0", default-features = false, features = ["sync"] }
+ cap-std = "3"
+ cap-fs-ext = "3"
+ 
++[target.'cfg(not(target_os = "ios"))'.dependencies]
++# Controllers (evdev + libudev on Linux, IOKit on macOS, Windows.Gaming.Input); the `controllers` feature.
++gilrs = { version = "0.11", optional = true }
++# The DualSense's rumble, adaptive triggers and lights, and an Xbox One pad's impulse triggers,
++# over HID (gilrs only reads them). iOS reads pads through the GameController framework
++# instead (game/interface/pad/hardware_ios.rs), so neither is built there.
++horizon-dualsense = { path = "../horizon-dualsense", optional = true }
++
++[target.'cfg(target_os = "ios")'.dependencies]
++# Controllers on iOS: the GameController framework (game/interface/pad/hardware_ios.rs);
++# the `controllers` feature. The framework's unsafe bindings live in their own
++# crate (horizon-gamepad-ios): this crate forbids unsafe code. All already in
++# the tree through winit.
++objc2 = "0.6"
++objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString"] }
++horizon-gamepad-ios = { path = "../horizon-gamepad-ios" }
++
+ [target.'cfg(unix)'.dependencies]
+ # The server thread's CPU time per tick (`HORIZON_SPIKES`, spans.rs).
+ rustix = { version = "1", default-features = false, features = ["std", "time", "process", "fs"] }
+diff --git a/crates/horizon-client/assets/horizon/lang/zh_cn.json b/crates/horizon-client/assets/horizon/lang/zh_cn.json
+index 1ed7d38..9a80564 100644
+--- a/crates/horizon-client/assets/horizon/lang/zh_cn.json
++++ b/crates/horizon-client/assets/horizon/lang/zh_cn.json
+@@ -563,6 +563,18 @@
+   "horizon.options.on_screen_keyboard": "虚拟键盘",
+   "horizon.options.play_in_background": "后台游玩",
+   "horizon.options.pointer_speed": "菜单指针速度",
++  "horizon.options.radial_mode": "轮盘菜单",
++  "horizon.options.radial_mode.about": "长按开启键打开轮盘菜单，或按一下打开、再按一下关闭。",
++  "horizon.options.radial_mode.hold.about": "按住开启键，用摇杆指向想要的动作，松开即执行。",
++  "horizon.options.radial_mode.toggle.about": "按开启键打开；按 A 或再按一次开启键执行摇杆指向的动作，按 B 关闭。",
++  "horizon.options.radial_stick": "轮盘菜单选择摇杆",
++  "horizon.options.radial_stick.about": "用来指向轮盘菜单槽位的摇杆。",
++  "horizon.options.radial_stick.either": "任意一个",
++  "horizon.options.radial_stick.either.about": "最后推动的摇杆负责指向；两个摇杆都不行走也不转视角。只有肩部按键、扳机或视图键能打开菜单。",
++  "horizon.options.radial_stick.left": "左摇杆",
++  "horizon.options.radial_stick.left.about": "左摇杆指向槽位，你会站着不动。十字键右就在那个拇指下面：请在轮盘菜单页里挑一个开启键。",
++  "horizon.options.radial_stick.right": "右摇杆",
++  "horizon.options.radial_stick.right.about": "右摇杆指向槽位；左摇杆照常行走。",
+   "horizon.options.repeat_delay": "导航重复延迟",
+   "horizon.options.repeat_interval": "导航重复间隔",
+   "horizon.options.scroll_speed": "菜单滚动速度",
+@@ -607,12 +619,14 @@
+   "horizon.pack.optionsInfo": "此资源包的选项",
+   "horizon.pack.search": "搜索",
+   "horizon.pack.searchHint": "搜索 Modrinth…",
++  "horizon.pad.action.radial": "轮盘菜单",
+   "horizon.pad.notice.connected.press": "按下以使用",
+   "horizon.pages.agent": "AI 代理",
+   "horizon.pages.agent.tooltip": "让你的 AI 代理来玩：本机上的 horizon-ctl 和 MCP 客户端。",
+   "horizon.pages.controller": "手柄设置",
+   "horizon.pages.controller.tooltip": "手柄：按键、摇杆、振动和菜单导航。",
+   "horizon.pages.controller_binds": "手柄按键绑定",
++  "horizon.pages.controller_radial": "轮盘菜单",
+   "horizon.pages.extras": "Horizon 附加功能",
+   "horizon.pages.extras.tooltip": "可选的附加功能，默认全部关闭：不开启时游戏保持原版行为。",
+   "horizon.pages.graphics.tooltip": "简单的图形设置：每一项都标明了它的开销。",
+@@ -636,6 +650,7 @@
+   "horizon.pages.open.agent": "AI 代理…",
+   "horizon.pages.open.controller": "手柄设置…",
+   "horizon.pages.open.controller_binds": "手柄按键绑定…",
++  "horizon.pages.open.controller_radial": "轮盘菜单…",
+   "horizon.pages.open.extras": "附加功能…",
+   "horizon.pages.open.graphics": "图形…",
+   "horizon.pages.open.graphics_advanced": "高级图形…",
+@@ -853,6 +868,78 @@
+   "horizon.pvp.weather.clear": "晴朗",
+   "horizon.pvp.weather.rain": "下雨",
+   "horizon.pvp.weather.thunder": "雷雨",
++  "horizon.radial.action.key_advancements": "进度",
++  "horizon.radial.action.key_chat": "聊天",
++  "horizon.radial.action.key_command": "命令",
++  "horizon.radial.action.key_debug_overlay": "调试屏幕",
++  "horizon.radial.action.key_drop": "丢弃",
++  "horizon.radial.action.key_emote": "表情动作",
++  "horizon.radial.action.key_fullscreen": "全屏",
++  "horizon.radial.action.key_inventory": "物品栏",
++  "horizon.radial.action.key_pickItem": "选取方块",
++  "horizon.radial.action.key_quickActions": "快捷操作",
++  "horizon.radial.action.key_screenshot": "截图",
++  "horizon.radial.action.key_smoothCamera": "电影视角",
++  "horizon.radial.action.key_socialInteractions": "社交",
++  "horizon.radial.action.key_swapOffhand": "交换主副手",
++  "horizon.radial.action.key_toggleGui": "隐藏 HUD",
++  "horizon.radial.action.key_togglePerspective": "切换视角",
++  "horizon.radial.action.pad_hotbarNext": "下一个栏位",
++  "horizon.radial.action.pad_hotbarPrevious": "上一个栏位",
++  "horizon.radial.conflict": "与其他动作共用一个按键：游戏中菜单会占用该按键。按下可另选一个。",
++  "horizon.radial.delete_page": "删除页面",
++  "horizon.radial.delete_page.about": "一并删除这一页和它的所有槽位。可用撤销恢复。",
++  "horizon.radial.delete_page.last": "菜单至少要保留一页。",
++  "horizon.radial.empty": "空",
++  "horizon.radial.group.actions": "动作",
++  "horizon.radial.group.all": "全部页面",
++  "horizon.radial.group.page": "页面",
++  "horizon.radial.group.slots": "槽位",
++  "horizon.radial.missing": "缺失",
++  "horizon.radial.missing.about": "游戏不认识动作 %s：槽位会保留它，但什么都不执行。按下或拨向右，可在此放入其他动作。",
++  "horizon.radial.name_title": "为这一页命名",
++  "horizon.radial.new_page.about": "在最后一页之后加一页空白页，并显示它。",
++  "horizon.radial.new_page.full": "菜单最多容纳 %s 页。",
++  "horizon.radial.next": "→ %s",
++  "horizon.radial.opener": "开启键",
++  "horizon.radial.opener.about": "按住打开菜单的按键。先按下此项，再按要使用的手柄按键：肩部按键或十字键；不能用 A、B、X、Y 或右摇杆，它们负责指向和取消。",
++  "horizon.radial.opener.about.either": "按住打开菜单的按键。先按下此项，再按要使用的手柄按键：肩部按键、扳机或视图键；两个摇杆都负责指向，B 负责取消。",
++  "horizon.radial.opener.about.left": "按住打开菜单的按键。先按下此项，再按要使用的手柄按键：肩部按键、A、X 或 Y；不能用十字键或左摇杆，它们负责指向；也不能用 B，它负责取消。",
++  "horizon.radial.page.camera": "视角",
++  "horizon.radial.page.general": "通用",
++  "horizon.radial.page.new": "新页面",
++  "horizon.radial.page_of": "第 %s 页，共 %s 页。按住开启键时，每个槽位对应选择摇杆的一个方向。",
++  "horizon.radial.pick.about": "把此动作放入该槽位并返回。该槽位当前的动作会被标出。",
++  "horizon.radial.pick.current": "当前",
++  "horizon.radial.pick.slot": "%s 槽位（%s）",
++  "horizon.radial.pick_title": "选择一个动作",
++  "horizon.radial.release_stick": "松开摇杆",
++  "horizon.radial.rename": "重命名页面",
++  "horizon.radial.rename.about": "给这一页起个你自己的名字。",
++  "horizon.radial.reset": "重置所有页面",
++  "horizon.radial.reset.about": "恢复「通用」和「视角」两页并删除其余页面。可用撤销恢复。",
++  "horizon.radial.reset.default": "页面已经是默认设置了。",
++  "horizon.radial.slot.0": "上",
++  "horizon.radial.slot.1": "右上",
++  "horizon.radial.slot.2": "右",
++  "horizon.radial.slot.3": "右下",
++  "horizon.radial.slot.4": "下",
++  "horizon.radial.slot.5": "左下",
++  "horizon.radial.slot.6": "左",
++  "horizon.radial.slot.7": "左上",
++  "horizon.radial.slot.about": "此方向执行的动作。按下查看动作列表，向右换下一个，向左或 Shift+点击换上一个。",
++  "horizon.radial.state.first_person": "第一人称",
++  "horizon.radial.state.hidden": "已隐藏",
++  "horizon.radial.state.off": "关",
++  "horizon.radial.state.on": "开",
++  "horizon.radial.state.shown": "已显示",
++  "horizon.radial.state.third_person_back": "第三人称",
++  "horizon.radial.state.third_person_front": "正面视角",
++  "horizon.radial.unbound": "没有按键能打开菜单（选择用的拇指下面的按键会被松开）：先按下此项，再按一个手柄按键。",
++  "horizon.radial.why.cosmetics": "需要开启外观装饰",
++  "horizon.radial.why.missing": "未知动作",
++  "horizon.radial.why.quick_actions": "此服务器没有快捷操作",
++  "horizon.radial.why.social": "只能在服务器上使用",
+   "horizon.realms.not_signed_in": "请在 Horizon 启动器中使用 Microsoft 账户登录，才能在 Realms 上游玩。",
+   "horizon.recipe_transfer.missing": "缺少物品",
+   "horizon.recipe_transfer.no_room": "物品栏已满",
+diff --git a/crates/horizon-client/src/game/interface/pad/hardware_ios.rs b/crates/horizon-client/src/game/interface/pad/hardware_ios.rs
+new file mode 100644
+index 0000000..d2f11e1
+--- /dev/null
++++ b/crates/horizon-client/src/game/interface/pad/hardware_ios.rs
+@@ -0,0 +1,464 @@
++//! The real controllers on iOS (the `controllers` feature): pads read through
++//! the GameController framework — the one source of controller input iOS
++//! offers apps — polled once per loop iteration like the gilrs backend and
++//! shaped into the same `PadState`, so everything above this module (the
++//! bindings, the analog move vector, the menus) is the desktop code unchanged.
++//! gilrs itself has no iOS backend, which is why the iOS build used to ship
++//! with the stub in `mod.rs` instead.
++//!
++//! Force feedback is not wired up: the framework's haptics do not map onto
++//! the gilrs effect model the rest of the game speaks, so `pad_vibrate` and
++//! the router's rumbles do nothing, as they do in the stub.
++
++use super::{super::Game, Connection, PadEvent, Pads};
++use horizon_client::controller_ui::Device;
++use horizon_client::gamepad::{self, Button, GlyphStyle, PadState, Rumble};
++use horizon_gamepad_ios::{GamepadReading, poll_gamepads};
++use serde_json::{Value, json};
++
++/// How far a stick or trigger has to go for its pad to become the active one.
++const TAKEOVER: f32 = 0.5;
++
++/// One controller as the framework reports it now.
++struct Snapshot {
++    /// The `GCController` object's address: stable while it stays connected,
++    /// so it tells one pad from another across polls.
++    key: usize,
++    name: String,
++    /// The framework's product category ("Xbox One", "DualSense …"), which
++    /// names the model: it picks the glyph family and the splitscreen uuid.
++    category: String,
++    style: GlyphStyle,
++    state: PadState,
++}
++
++/// The glyph family a product category belongs to.
++fn style_of(category: &str) -> GlyphStyle {
++    if category.contains("Xbox") {
++        GlyphStyle::Xbox
++    } else if category.contains("DualSense")
++        || category.contains("DualShock")
++        || category.contains("PlayStation")
++    {
++        GlyphStyle::PlayStation
++    } else if category.contains("Nintendo")
++        || category.contains("Pro Controller")
++        || category.contains("Joy-Con")
++    {
++        GlyphStyle::Nintendo
++    } else {
++        GlyphStyle::Auto
++    }
++}
++
++/// A pad's buttons, sticks and triggers now, in the positional layout
++/// (`Button::South` is the bottom face button: Xbox A, PlayStation ✕).
++/// The trigger buttons stay out of the bit set, as in the gilrs backend:
++/// `Edges` derives them from the analog values with the player's threshold.
++fn state_of(reading: &GamepadReading) -> PadState {
++    let mut state = PadState::default();
++    state.set(Button::South, reading.south);
++    state.set(Button::East, reading.east);
++    state.set(Button::West, reading.west);
++    state.set(Button::North, reading.north);
++    state.set(Button::LeftBumper, reading.left_bumper);
++    state.set(Button::RightBumper, reading.right_bumper);
++    state.set(Button::Start, reading.start);
++    state.set(Button::Select, reading.select);
++    state.set(Button::LeftStick, reading.left_stick_button);
++    state.set(Button::RightStick, reading.right_stick_button);
++    state.set(Button::DPadUp, reading.dpad_up);
++    state.set(Button::DPadDown, reading.dpad_down);
++    state.set(Button::DPadLeft, reading.dpad_left);
++    state.set(Button::DPadRight, reading.dpad_right);
++    state.left = reading.left_stick;
++    state.right = reading.right_stick;
++    state.triggers = reading.triggers;
++    state
++}
++
++/// Every extended-gamepad controller the framework sees now. Pads with only
++/// a micro gamepad (the Siri Remote's) are skipped: they have no sticks.
++fn poll() -> Vec<Snapshot> {
++    poll_gamepads()
++        .into_iter()
++        .map(|reading| {
++            // Both reads borrow `reading`, so they run before the struct
++            // literal below moves its two strings out of it.
++            let style = style_of(&reading.category);
++            let state = state_of(&reading);
++            Snapshot {
++                key: reading.key,
++                name: reading.name,
++                style,
++                category: reading.category,
++                state,
++            }
++        })
++        .collect()
++}
++
++/// Whether the pad is being touched: a button down, or a stick or trigger
++/// past the takeover point (the gilrs backend's event-based rule, restated
++/// for a polled state).
++fn touched(state: &PadState) -> bool {
++    state.buttons != 0
++        || state
++            .triggers
++            .iter()
++            .any(|value| *value > TAKEOVER)
++        || [state.left, state.right]
++            .iter()
++            .any(|stick| stick[0].abs() > TAKEOVER || stick[1].abs() > TAKEOVER)
++}
++
++/// Whether the button counts as down in a state, triggers by their value.
++fn down(state: &PadState, button: Button) -> bool {
++    match button {
++        Button::LeftTrigger => state.triggers[0] >= TAKEOVER,
++        Button::RightTrigger => state.triggers[1] >= TAKEOVER,
++        other => state.held(other),
++    }
++}
++
++/// The furthest each stick leant: `sticks` (left, right) where they lean
++/// further than `peaks`.
++fn keep_peaks(peaks: &mut [[f32; 2]; 2], sticks: [[f32; 2]; 2]) {
++    use horizon_client_input::radial::stick_length;
++    for (peak, stick) in peaks.iter_mut().zip(sticks) {
++        if stick_length(stick) > stick_length(*peak) {
++            *peak = stick;
++        }
++    }
++}
++
++fn device_of(snapshot: &Snapshot) -> Device {
++    Device {
++        name: snapshot.name.clone(),
++        vendor: None,
++        product: None,
++    }
++}
++
++/// The kind of controller, as splitscreen tells two of one model from two
++/// different ones: a hash of the product category, shared by every pad of
++/// that model, as an SDL-style GUID is on the desktop.
++fn model_uuid(snapshot: &Snapshot) -> [u8; 16] {
++    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
++    for byte in snapshot.category.bytes() {
++        hash ^= u64::from(byte);
++        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
++    }
++    let mut uuid = [0u8; 16];
++    uuid[..8].copy_from_slice(&hash.to_be_bytes());
++    uuid[8..].copy_from_slice(&hash.rotate_left(32).to_be_bytes());
++    uuid
++}
++
++/// `pad status`' line for a controller.
++fn controller_status(snapshot: &Snapshot, active: Option<usize>) -> Value {
++    let uuid: String = model_uuid(snapshot)
++        .iter()
++        .map(|byte| format!("{byte:02x}"))
++        .collect();
++    json!({
++        "name": snapshot.name,
++        "mapping_source": "gamecontroller",
++        "uuid": uuid,
++        "active": active == Some(snapshot.key),
++    })
++}
++
++/// The controllers the framework sees, read by `Pads` in solo play.
++#[derive(Default)]
++pub(super) struct Devices {
++    started: bool,
++    /// The pads seen so far (key, name), so one already there when reading
++    /// starts isn't news.
++    known: Vec<(usize, String)>,
++    /// The pad last touched; only its input counts.
++    active: Option<usize>,
++    /// The latest poll, for `pad status`.
++    snapshots: Vec<Snapshot>,
++    /// While `PadRouter` has the reading: what `pad status` lists.
++    routed: Option<Vec<Value>>,
++    /// While `PadRouter` has the reading, this game's own `read` stays quiet:
++    /// the router reports connections and states for every player.
++    routed_active: bool,
++}
++
++impl Pads {
++    /// Splitscreen reads the pads for every player (`PadRouter`): forget what
++    /// this game saw, as the gilrs backend closes its reader. Reading opens
++    /// again if this game reads the pads itself.
++    pub(in crate::game) fn release_hardware(&mut self) {
++        if self.devices.started {
++            self.devices.started = false;
++            self.devices.known.clear();
++            self.devices.active = None;
++            self.devices.snapshots.clear();
++            self.device = None;
++        }
++    }
++
++    /// Poll the framework and read the active pad (reading starts the first
++    /// time). The pad last touched is the active one; several pads are not
++    /// merged, as on the desktop.
++    pub(super) fn read(&mut self) -> PadState {
++        if self.devices.routed_active {
++            return PadState::default();
++        }
++        let first = !self.devices.started;
++        self.devices.started = true;
++        let snapshots = poll();
++        for snapshot in &snapshots {
++            if !self.devices.known.iter().any(|(key, _)| *key == snapshot.key) {
++                log::info!("Controller connected: {}", snapshot.name);
++                self.devices
++                    .known
++                    .push((snapshot.key, snapshot.name.clone()));
++                if !first {
++                    self.connections
++                        .push(Connection::Connected(snapshot.style));
++                }
++            }
++        }
++        self.devices.known.retain(|(key, name)| {
++            let present = snapshots.iter().any(|snapshot| snapshot.key == *key);
++            if !present {
++                log::info!("Controller disconnected: {name}");
++                self.connections.push(Connection::Disconnected {
++                    active: self.devices.active == Some(*key),
++                });
++                if self.devices.active == Some(*key) {
++                    self.devices.active = None;
++                }
++            }
++            present
++        });
++        let previous = self.devices.active;
++        for snapshot in &snapshots {
++            if touched(&snapshot.state) {
++                self.devices.active = Some(snapshot.key);
++            }
++        }
++        // Another pad, or none: its A going away isn't a release.
++        if self.devices.active != previous {
++            self.menu.armed = None;
++            self.radial.cancel();
++            self.menu.stop_craft();
++        }
++        self.peaks = [[0.0; 2]; 2];
++        let active = self
++            .devices
++            .active
++            .and_then(|key| snapshots.iter().find(|snapshot| snapshot.key == key));
++        if let Some(snapshot) = active {
++            keep_peaks(&mut self.peaks, [snapshot.state.left, snapshot.state.right]);
++            self.device = Some(device_of(snapshot));
++            self.style = snapshot.style;
++        } else {
++            self.device = snapshots.first().map(device_of);
++        }
++        let state = active.map_or_else(PadState::default, |snapshot| snapshot.state);
++        self.devices.snapshots = snapshots;
++        state
++    }
++}
++
++/// Splitscreen: one reading of the framework for every player's game in this
++/// process. The split decides which player each pad drives; this reads them.
++pub(in crate::game) type PadId = usize;
++
++#[derive(Default)]
++pub(in crate::game) struct PadRouter {
++    started: bool,
++    /// Every pad key seen, in first-seen order: a pad's `PadId` is its index
++    /// here, and it keeps the id when it goes and comes back.
++    ids: Vec<usize>,
++    /// Whether each id's pad was there at the last `events`.
++    present: Vec<bool>,
++    /// Each id's state at the last `events`, for press edges.
++    prev: Vec<PadState>,
++    /// The furthest each pad's sticks leant since the last `events`
++    /// (`Pads::peaks`).
++    peaks: Vec<(PadId, [[f32; 2]; 2])>,
++    /// The latest poll, for the state reads between `events` calls.
++    snapshots: Vec<Snapshot>,
++}
++
++impl PadRouter {
++    fn refresh(&mut self) {
++        self.snapshots = poll();
++        for snapshot in &self.snapshots {
++            if !self.ids.contains(&snapshot.key) {
++                self.ids.push(snapshot.key);
++                self.present.push(false);
++                self.prev.push(PadState::default());
++            }
++        }
++    }
++
++    fn current(&self, id: PadId) -> Option<Snapshot> {
++        let key = *self.ids.get(id)?;
++        poll().into_iter().find(|snapshot| snapshot.key == key)
++    }
++
++    /// Take over the reading P1's game was doing itself: its own `read`
++    /// stays quiet while the router reports for every player.
++    pub(in crate::game) fn adopt(&mut self, pads: &mut Pads) {
++        self.started = true;
++        pads.devices.routed_active = true;
++    }
++
++    pub(in crate::game) fn hand_back(&mut self, pads: &mut Pads) {
++        self.started = false;
++        pads.devices.routed = None;
++        pads.devices.routed_active = false;
++    }
++
++    /// Solo play uses this reader's ids for feedback too: P1's game reads
++    /// its own pad directly while its turn lends it the output.
++    pub(in crate::game) fn lend_output(&mut self, pads: &mut Pads, id: PadId) {
++        pads.devices.routed_active = false;
++        if let Some(key) = self.ids.get(id) {
++            pads.devices.active = Some(*key);
++            pads.devices.started = true;
++        }
++    }
++
++    pub(in crate::game) fn reclaim_output(&mut self, pads: &mut Pads) {
++        pads.devices.routed_active = true;
++    }
++
++    /// No force feedback on this backend (see the module note).
++    pub(in crate::game) fn play_rumbles(
++        &mut self,
++        _: &mut Pads,
++        _: Option<PadId>,
++        _: bool,
++        _: bool,
++    ) {
++    }
++
++    /// `pad status` is answered in P1's turn, which can't reach this reader:
++    /// leave it what the reader sees. `owner`: the pad driving P1.
++    pub(in crate::game) fn report_status(&self, pads: &mut Pads, owner: Option<PadId>) {
++        let active = owner.and_then(|id| self.ids.get(id)).copied();
++        pads.devices.routed = Some(
++            poll()
++                .iter()
++                .map(|snapshot| controller_status(snapshot, active))
++                .collect(),
++        );
++    }
++
++    /// The buttons pressed and the controllers gone or back since the last
++    /// call, in order.
++    pub(in crate::game) fn events(&mut self) -> Vec<PadEvent> {
++        self.started = true;
++        self.refresh();
++        self.peaks.clear();
++        let mut events = Vec::new();
++        for (index, key) in self.ids.iter().enumerate() {
++            let snapshot = self
++                .snapshots
++                .iter()
++                .find(|snapshot| snapshot.key == *key);
++            match (self.present[index], snapshot) {
++                (false, Some(_)) => events.push(PadEvent::Back(index)),
++                (true, None) => {
++                    events.push(PadEvent::Gone(index));
++                    self.prev[index] = PadState::default();
++                }
++                _ => {}
++            }
++            self.present[index] = snapshot.is_some();
++            if let Some(snapshot) = snapshot {
++                let sticks = [snapshot.state.left, snapshot.state.right];
++                match self.peaks.iter_mut().find(|(pad, _)| *pad == index) {
++                    Some((_, peaks)) => keep_peaks(peaks, sticks),
++                    None => self.peaks.push((index, sticks)),
++                }
++                for button in Button::ALL {
++                    if !down(&self.prev[index], button) && down(&snapshot.state, button) {
++                        events.push(PadEvent::Press(index, button));
++                    }
++                }
++                self.prev[index] = snapshot.state;
++            }
++        }
++        events
++    }
++
++    pub(in crate::game) fn connected(&self, id: PadId) -> bool {
++        self.current(id).is_some()
++    }
++
++    /// The kind of controller (its model), to know it back when it
++    /// reconnects under a new id; zero when the pad isn't there.
++    pub(in crate::game) fn uuid(&self, id: PadId) -> [u8; 16] {
++        self.current(id).map_or([0; 16], |snapshot| model_uuid(&snapshot))
++    }
++
++    /// The furthest the pad's sticks leant since the last `events`.
++    pub(in crate::game) fn peaks(&self, id: PadId) -> [[f32; 2]; 2] {
++        self.peaks
++            .iter()
++            .find(|(pad, _)| *pad == id)
++            .map_or([[0.0; 2]; 2], |(_, peaks)| *peaks)
++    }
++
++    /// The pad's state now (released when it is gone).
++    pub(in crate::game) fn state(&self, id: PadId) -> PadState {
++        self.current(id)
++            .map_or_else(PadState::default, |snapshot| snapshot.state)
++    }
++
++    /// Its glyphs (Xbox, PlayStation, Nintendo), as `read` finds them for
++    /// the active pad.
++    pub(in crate::game) fn style(&self, id: PadId) -> GlyphStyle {
++        self.current(id)
++            .map_or(GlyphStyle::Auto, |snapshot| snapshot.style)
++    }
++
++    pub(in crate::game) fn device(&self, id: PadId) -> Option<Device> {
++        self.current(id).map(|snapshot| device_of(&snapshot))
++    }
++
++    pub(in crate::game) fn name(&self, id: PadId) -> String {
++        self.current(id)
++            .map_or_else(|| "A controller".into(), |snapshot| snapshot.name)
++    }
++}
++
++impl Game<'_> {
++    /// Controllers are turned off: nothing to free on this backend.
++    pub(super) fn pad_output_off(&mut self) {}
++
++    /// After each poll: no pad output to drive on this backend.
++    pub(super) fn pad_output_frame(&mut self) {}
++
++    pub(in crate::game) fn pad_close_output(&mut self) {}
++
++    /// No force feedback on this backend (see the module note).
++    pub(super) fn pad_vibrate(&mut self, _: Rumble, _: gamepad::Pulse) {}
++
++    /// The hardware part of `pad status`.
++    pub(super) fn pad_devices_status(&self) -> Value {
++        if let Some(routed) = &self.pad.devices.routed {
++            return json!({ "backend": true, "controllers": routed });
++        }
++        let active = self.pad.devices.active;
++        json!({
++            "backend": true,
++            "controllers": self
++                .pad
++                .devices
++                .snapshots
++                .iter()
++                .map(|snapshot| controller_status(snapshot, active))
++                .collect::<Vec<_>>(),
++        })
++    }
++}
+diff --git a/crates/horizon-client/src/game/interface/pad/mod.rs b/crates/horizon-client/src/game/interface/pad/mod.rs
+index 9289a31..3d305ec 100644
+--- a/crates/horizon-client/src/game/interface/pad/mod.rs
++++ b/crates/horizon-client/src/game/interface/pad/mod.rs
+@@ -146,7 +146,10 @@ struct Context {
+ 
+ mod capture;
+ mod guide;
+-#[cfg(feature = "controllers")]
++#[cfg(all(feature = "controllers", not(target_os = "ios")))]
++mod hardware;
++#[cfg(all(feature = "controllers", target_os = "ios"))]
++#[path = "hardware_ios.rs"]
+ mod hardware;
+ #[cfg(test)]
+ mod parity_tests;
+diff --git a/crates/horizon-client/src/game/interface/pointer_capture.rs b/crates/horizon-client/src/game/interface/pointer_capture.rs
+index d63a372..b6248de 100644
+--- a/crates/horizon-client/src/game/interface/pointer_capture.rs
++++ b/crates/horizon-client/src/game/interface/pointer_capture.rs
+@@ -329,11 +329,14 @@ impl Game<'_> {
+         // A controller/keyboard toggle must not swallow the touch release.
+         // The touch release clears its own latch even while a keyboard or
+         // mouse is attached. Only a physical button that still holds the same
+-        // action keeps it down.
++        // action keeps it down — or a pad holding it: this runs every frame,
++        // and a live pad hold is no stale latch to clear.
+         if held {
+             self.toggles.0[2].set_down(true, false);
+             self.left = self.toggles.is_down(2);
+-        } else if !self.mouse_mapping_held_elsewhere(button, Source::Pad) {
++        } else if !self.input_holds("key.attack")
++            && !self.mouse_mapping_held_elsewhere(button, Source::Pad)
++        {
+             // Releasing is idempotent and must run even when the previous
+             // frame already saw no attack. Otherwise a release that arrives
+             // after a screen transition can leave left stuck down and mine
+diff --git a/crates/horizon-gamepad-ios/Cargo.toml b/crates/horizon-gamepad-ios/Cargo.toml
+new file mode 100644
+index 0000000..a2502cc
+--- /dev/null
++++ b/crates/horizon-gamepad-ios/Cargo.toml
+@@ -0,0 +1,18 @@
++[package]
++name = "horizon-gamepad-ios"
++version = "0.1.0"
++edition.workspace = true
++license.workspace = true
++rust-version.workspace = true
++description = "The GameController framework on iOS: the extended gamepad polled as plain readings, so the game crate (which forbids unsafe code) never touches the framework's unsafe bindings itself"
++
++[dependencies]
++objc2 = "0.6"
++objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString"] }
++# The extended profile and its inputs. GCPhysicalInputProfile is needed for
++# the GCExtendedGamepad class and its `extendedGamepad` accessor: both are
++# gated on the two features together.
++objc2-game-controller = { version = "0.3", default-features = false, features = ["std", "GCController", "GCDevice", "GCExtendedGamepad", "GCPhysicalInputProfile", "GCControllerElement", "GCControllerButtonInput", "GCControllerAxisInput", "GCControllerDirectionPad"] }
++
++[lints]
++workspace = true
+diff --git a/crates/horizon-gamepad-ios/src/lib.rs b/crates/horizon-gamepad-ios/src/lib.rs
+new file mode 100644
+index 0000000..5ed3faf
+--- /dev/null
++++ b/crates/horizon-gamepad-ios/src/lib.rs
+@@ -0,0 +1,128 @@
++//! Polling the GameController framework on iOS.
++//!
++//! The game crate forbids unsafe code (`#![forbid(unsafe_code)]`), and every
++//! GameController getter in objc2 is an `unsafe fn`, so the framework calls
++//! live here, in their own crate, behind a safe API that returns plain data:
++//! no framework type escapes this module, and no caller needs `unsafe`.
++//!
++//! The reading is one poll of the framework's current controllers, in the
++//! positional layout the game speaks (`south` is the bottom face button:
++//! Xbox A, PlayStation ✕). The trigger buttons stay out of the booleans: the
++//! game derives them from the analog values with the player's threshold, as
++//! the desktop backend does.
++
++use objc2_game_controller::{GCController, GCControllerButtonInput, GCDevice};
++
++/// A trigger's pull, 0 to 1.
++///
++/// The analog value alone does not hold a press: on a held trigger it can
++/// sag back to (or flicker around) zero while the squeeze stays on, and the
++/// game reads that as a click let go at once — a held RT stopped breaking
++/// blocks after the first hit. The desktop backend backstops its value the
++/// same way (its `trigger_value` counts a pressed trigger with no value as
++/// full), so here a trigger the framework itself calls pressed counts as
++/// fully pulled; a lighter pull still reports its analog value, for the
++/// game's own threshold to judge.
++fn trigger_value(trigger: &GCControllerButtonInput) -> f32 {
++    // SAFETY: the trigger belongs to a live gamepad the caller is reading;
++    // both calls are plain value reads on it.
++    unsafe {
++        if trigger.isPressed() {
++            1.0
++        } else {
++            trigger.value()
++        }
++    }
++}
++
++/// One controller's input now, as plain data.
++#[derive(Clone, Debug, Default)]
++pub struct GamepadReading {
++    /// The `GCController` object's address: stable while it stays connected,
++    /// so it tells one pad from another across polls.
++    pub key: usize,
++    /// The vendor name, or the product category when there is none.
++    pub name: String,
++    /// The framework's product category ("Xbox One", "DualSense …"), which
++    /// names the model: it picks the glyph family and the splitscreen uuid.
++    pub category: String,
++    pub south: bool,
++    pub east: bool,
++    pub west: bool,
++    pub north: bool,
++    pub left_bumper: bool,
++    pub right_bumper: bool,
++    pub start: bool,
++    pub select: bool,
++    pub left_stick_button: bool,
++    pub right_stick_button: bool,
++    pub dpad_up: bool,
++    pub dpad_down: bool,
++    pub dpad_left: bool,
++    pub dpad_right: bool,
++    /// The sticks' lean, x right and y up, each -1 to 1.
++    pub left_stick: [f32; 2],
++    pub right_stick: [f32; 2],
++    /// The triggers' pull, left then right, each 0 to 1.
++    pub triggers: [f32; 2],
++}
++
++/// Every extended-gamepad controller the framework sees now. Pads with only
++/// a micro gamepad (the Siri Remote's) are skipped: they have no sticks.
++pub fn poll_gamepads() -> Vec<GamepadReading> {
++    let mut readings = Vec::new();
++    // SAFETY: `controllers` returns the framework's current list; each
++    // controller is retained by the array while it is read, and every getter
++    // below is a plain value read on a live object.
++    unsafe {
++        let controllers = GCController::controllers();
++        for index in 0..controllers.count() {
++            let controller = controllers.objectAtIndex(index);
++            let Some(gamepad) = controller.extendedGamepad() else {
++                continue;
++            };
++            let key = &*controller as *const GCController as usize;
++            let category = controller.productCategory().to_string();
++            let name = controller
++                .vendorName()
++                .map(|name| name.to_string())
++                .filter(|name| !name.is_empty())
++                .unwrap_or_else(|| category.clone());
++            let dpad = gamepad.dpad();
++            let left = gamepad.leftThumbstick();
++            let right = gamepad.rightThumbstick();
++            readings.push(GamepadReading {
++                key,
++                name,
++                category,
++                south: gamepad.buttonA().isPressed(),
++                east: gamepad.buttonB().isPressed(),
++                west: gamepad.buttonX().isPressed(),
++                north: gamepad.buttonY().isPressed(),
++                left_bumper: gamepad.leftShoulder().isPressed(),
++                right_bumper: gamepad.rightShoulder().isPressed(),
++                start: gamepad.buttonMenu().isPressed(),
++                select: gamepad
++                    .buttonOptions()
++                    .is_some_and(|options| options.isPressed()),
++                left_stick_button: gamepad
++                    .leftThumbstickButton()
++                    .is_some_and(|stick| stick.isPressed()),
++                right_stick_button: gamepad
++                    .rightThumbstickButton()
++                    .is_some_and(|stick| stick.isPressed()),
++                dpad_up: dpad.up().isPressed(),
++                dpad_down: dpad.down().isPressed(),
++                dpad_left: dpad.left().isPressed(),
++                dpad_right: dpad.right().isPressed(),
++                left_stick: [left.xAxis().value(), left.yAxis().value()],
++                right_stick: [right.xAxis().value(), right.yAxis().value()],
++                triggers: [
++                    trigger_value(&gamepad.leftTrigger()),
++                    trigger_value(&gamepad.rightTrigger()),
++                ],
++            });
++        }
++    }
++    readings
++}

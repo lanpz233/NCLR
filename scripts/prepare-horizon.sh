@@ -11,9 +11,7 @@ HORIZON_DIR="${HORIZON_DIR:-$ROOT/../horizon}"
 PIN="69ab572dbd1bf2f2924a424f791014e09d9d0b50"
 
 ARCHIVE_PARTS="$ROOT/vendor/horizon-69ab572.tar.gz"
-fresh=false
 if [ ! -d "$HORIZON_DIR/crates/horizon-core" ]; then
-    fresh=true
     rm -rf "$HORIZON_DIR"
     mkdir -p "$HORIZON_DIR"
     cat "$ARCHIVE_PARTS".?? | tar -xzf - -C "$HORIZON_DIR"
@@ -30,7 +28,7 @@ apply_horizon_patch() {
 rm -rf "$HORIZON_DIR/crates/horizon-ios"
 cp -R "$ROOT/port/horizon-ios" "$HORIZON_DIR/crates/horizon-ios"
 
-for crate in hzr-pack hzr-fetch hzr-device hzr-download hzr-community hzr-bytecode hzr-export \
+for crate in hzr-pack hzr-fetch hzr-device hzr-download hzr-bytecode hzr-export \
     hzr-export-behaviour hzr-export-blocks hzr-export-commands hzr-export-creative \
     hzr-export-entity hzr-export-gameplay hzr-export-items hzr-export-mob \
     hzr-export-models hzr-export-registries hzr-export-render hzr-export-shapes \
@@ -50,7 +48,7 @@ from pathlib import Path
 
 root = Path(sys.argv[1])
 members = ["horizon-ios", "hzr-pack", "hzr-fetch", "hzr-device", "hzr-download",
-           "hzr-community", "hzr-bytecode", "hzr-export", "hzr-export-behaviour", "hzr-export-blocks",
+           "hzr-bytecode", "hzr-export", "hzr-export-behaviour", "hzr-export-blocks",
            "hzr-export-commands", "hzr-export-creative", "hzr-export-entity",
            "hzr-export-gameplay", "hzr-export-items", "hzr-export-mob",
            "hzr-export-models", "hzr-export-registries", "hzr-export-render",
@@ -96,18 +94,8 @@ touch_patches=(
     touchpad-sprint
     touchpad-esc-art
     touchpad-chat-scene
-    touchpad-attack-indicator
-    touchpad-sneak
     wasm-memory
-    wasm-reservation
-    ios-frame-generation
-    ios-title-touch
-    ios-input-audit
-    ios-controller
-    ios-gamepad-touch-visibility
-    ios-yggdrasil
-    ios-locked-mouse-cursor
-    ios-mouse-cursor-style
+    ios-gamepad
 )
 removed_touch_patches=()
 restore_touch_overlay() {
@@ -119,15 +107,13 @@ restore_touch_overlay() {
 }
 trap restore_touch_overlay EXIT
 
-if [ "$fresh" = false ]; then
-    for ((index = ${#touch_patches[@]} - 1; index >= 0; index--)); do
-        patch_path="$ROOT/patches/${touch_patches[index]}.patch"
-        if apply_horizon_patch --reverse --check "$patch_path" 2>/dev/null; then
-            apply_horizon_patch --reverse "$patch_path"
-            removed_touch_patches[index]=true
-        fi
-    done
-fi
+for ((index = ${#touch_patches[@]} - 1; index >= 0; index--)); do
+    patch_path="$ROOT/patches/${touch_patches[index]}.patch"
+    if apply_horizon_patch --reverse --check "$patch_path" 2>/dev/null; then
+        apply_horizon_patch --reverse "$patch_path"
+        removed_touch_patches[index]=true
+    fi
+done
 
 if apply_horizon_patch --check "$ROOT/patches/ios-all.patch"; then
     apply_horizon_patch "$ROOT/patches/ios-all.patch"
